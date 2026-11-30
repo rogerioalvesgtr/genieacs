@@ -2485,6 +2485,24 @@ function processDeclarations(
 
   const virtualParameterDeclarations = [] as VirtualParameterDeclaration[];
 
+  // A node only produces sync actions when a declared path is among its
+  // candidate paths, and a subtree's candidates are a subset of its parent's,
+  // so subtrees without declared paths can be skipped. This relies on every
+  // declared path being in the walked list; disable pruning otherwise.
+  const declared = new Set<Path>([
+    ...allDeclareTimestamps.keys(),
+    ...allDeclareAttributeTimestamps.keys(),
+    ...allDeclareAttributeValues.keys(),
+  ]);
+  let prune = true;
+  const walked = new Set(paths);
+  for (const p of declared) {
+    if (p !== Path.root && !walked.has(p)) {
+      prune = false;
+      break;
+    }
+  }
+
   function func(
     leafParam: Path,
     leafIsObject: number,
@@ -2493,6 +2511,7 @@ function processDeclarations(
   ): void {
     const currentPath = _paths[0];
     const children = new Map<string, Path[]>();
+    const relevantChildren = new Set<string>();
     let declareTimestamp = 0;
     let declareAttributeTimestamps;
     let declareAttributeValues;
@@ -2511,12 +2530,14 @@ function processDeclarations(
             // This is to ensure we don't descend more than one step at a time
             const p = path.slice(0, currentPath.length + 1);
             child = [p];
+            if (declared.has(p)) relevantChildren.add(fragment);
           } else {
             child = [];
           }
           children.set(fragment, child);
         }
         child.push(path);
+        if (declared.has(path)) relevantChildren.add(fragment);
         continue;
       }
 
@@ -2784,11 +2805,15 @@ function processDeclarations(
           leafParam.length ===
         0
       ) {
+        let relevant = !prune || relevantChildren.has(fragment);
         if (fragment !== "*") {
           const wildcardChild = children.get("*");
-          if (wildcardChild) child = child.concat(wildcardChild);
+          if (wildcardChild) {
+            child = child.concat(wildcardChild);
+            relevant ||= relevantChildren.has("*");
+          }
         }
-        func(leafParam, leafIsObject, leafTimestamp, child);
+        if (relevant) func(leafParam, leafIsObject, leafTimestamp, child);
       }
     }
   }
